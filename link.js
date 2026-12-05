@@ -83,14 +83,68 @@ async function lkFetchMsgs(ym) {
   if (error) return { rows: [], note: "（讀取訊息記錄失敗：" + errText(error) + "）" };
   return { rows: data, note: "" };
 }
+let lkRecs = [], lkMsgs = [];
+async function lkLoadDb(ym) {
+  const [Y, M] = ym.split("-").map(Number), last = `${ym}-${lkPad(new Date(Y, M, 0).getDate())}`, all = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("swipe_records").select("day,sec,name,grp,place,device,act,res,temp").gte("day", `${ym}-01`).lte("day", last).order("id").range(from, from + 999);
+    if (error) return { rows: all, err: "（讀取資料庫刷卡資料失敗：" + errText(error) + "）" };
+    all.push(...data.map(r => ({ ...r, key: lkNorm(r.name) })));
+    if (data.length < 1000) break;
+  }
+  return { rows: all, err: "" };
+}
 async function lkRun() {
   const ym = $("lkMonth").value; if (!ym) return;
   const names = lkNames(), box = $("lkSummary");
   if (!names.length) { msg(box, "還沒有人員清單：請先在上面新增人員，或匯入含「人員清單」工作表的姓名版。", "warn"); $("lkDayBox").replaceChildren(); $("lkGrid").replaceChildren(); return; }
-  const mm = await lkFetchMsgs(ym);
-  lkModel = lkCompute({ recs: lkSwipe ? lkSwipe.recs : [], names, msgs: mm.rows, ym, res: $("lkRes").value });
-  lkFillDays(); lkRender(mm.note);
+  const mm = await lkFetchMsgs(ym); lkMsgs = mm.rows;
+  let recs = [], srcNote = "";
+  if (lkSwipe && lkSwipe.recs.some(r => r.day.startsWith(ym + "-"))) { recs = lkSwipe.recs; srcNote = "刷卡資料：剛匯入的檔案。"; }
+  else if (CONFIG_OK) {
+    const db = await lkLoadDb(ym); recs = db.rows;
+    srcNote = db.err || (db.rows.length ? `刷卡資料：資料庫備份（${db.rows.length} 筆）。` : "這個月資料庫裡還沒有刷卡資料，請匯入檔案。");
+  }
+  lkRecs = recs;
+  lkModel = lkCompute({ recs, names, msgs: mm.rows, ym, res: $("lkRes").value });
+  lkFillDays(); lkRender(mm.note + " " + srcNote);
 }
+// 把「自家人員」的刷卡紀錄存進資料庫（以月份為單位，同月重存會覆蓋）
+async function lkSaveDb() {
+  const box = $("lkSaveMsg");
+  if (!CONFIG_OK) { msg(box, "尚未設定資料庫，無法備份到雲端。可用下方「下載備份」存成檔案。", "warn"); return; }
+  const keys = new Set(lkNames().map(lkNorm)), own = lkSwipe.recs.filter(r => keys.has(r.key));
+  if (!own.length) { msg(box, "檔案中找不到人員清單內的人，沒有存入資料庫。", "warn"); return; }
+  const byMonth = {}; own.forEach(r => (byMonth[r.day.slice(0, 7)] ||= []).push(r));
+  let saved = 0;
+  for (const [ym, rows] of Object.entries(byMonth)) {
+    const [Y, M] = ym.split("-").map(Number), first = `${ym}-01`, last = `${ym}-${lkPad(new Date(Y, M, 0).getDate())}`;
+    const { count, error: ce } = await sb.from("swipe_records").select("id", { count: "exact", head: true }).gte("day", first).lte("day", last);
+    if (ce) { msg(box, "備份失敗：" + errText(ce) + "（請確認已執行 備份表.sql）", "err"); return; }
+    if (count > 0 && !confirm(`資料庫裡 ${ym} 已有 ${count} 筆刷卡資料，要用這個檔案的 ${rows.length} 筆覆蓋嗎？`)) { msg(box, `已取消：${ym} 維持原本資料庫內容。`, "warn"); continue; }
+    msg(box, `備份 ${ym} 中…`, "warn");
+    const del = await sb.from("swipe_records").delete().gte("day", first).lte("day", last);
+    if (del.error) { msg(box, "備份失敗：" + errText(del.error), "err"); return; }
+    for (let i = 0; i < rows.length; i += 1000) {
+      const chunk = rows.slice(i, i + 1000).map(r => ({ day: r.day, sec: r.sec, name: r.name, grp: r.grp, place: r.place, device: r.device, act: r.act, res: r.res, temp: r.temp }));
+      const { error } = await sb.from("swipe_records").insert(chunk);
+      if (error) { msg(box, `備份 ${ym} 中斷（已存 ${i} 筆）：` + errText(error) + "。請重新選一次檔案再存。", "err"); return; }
+    }
+    saved += rows.length;
+  }
+  if (saved) msg(box, `已備份到資料庫：${saved} 筆（只存人員清單內的人；其他公司人員不存）。之後不用再匯入，選月份就能看。`, "ok");
+}
+// 下載備份：格式與原始匯出檔一致（匯入資料＋人員清單），之後可直接再匯入
+$("lkBackupBtn").onclick = () => {
+  if (!lkModel) { alert("請先匯入檔案或選月份"); return; }
+  const ym = lkModel.ym, keys = new Set(lkNames().map(lkNorm));
+  const own = lkRecs.filter(r => r.day.startsWith(ym + "-") && keys.has(r.key)).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : a.sec - b.sec);
+  const wb = XLSX.utils.book_new(), add = (n, a) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(a), n);
+  add("匯入資料", [["時間", "人員", "群組", "地點", "設備", "動作", "結果", "溫度"], ...own.map(r => [`${r.day} ${lkHms(r.sec)}`, r.name, r.grp || "", r.place || "", r.device || "", r.act, r.res, r.temp || ""])]);
+  add("人員清單", [["姓名", "ID（選填）", "備註"], ...lkNames().map(n => [n, "", ""])]);
+  add("訊息記錄", [["日期", "位置", "工種", "姓名"], ...lkMsgs.map(r => [r.report_date, r.location || "", r.trade, r.name])]);
+  XLSX.writeFile(wb, `備份_${ym}.xlsx`);
+};
 function lkFillDays() {
   const sel = $("lkDay"), keep = sel.value; sel.replaceChildren();
   for (let d = 1; d <= lkModel.days; d++) { const o = el("option", d + " 日"); o.value = d; sel.append(o); }
@@ -129,12 +183,12 @@ $("swipeFile").onchange = async (e) => {
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[want[0]], { header: 1, raw: true, defval: "" });
     if (!rows.length) throw new Error("檔案是空的");
     const head = rows[0].map(x => String(x).trim()), ix = (k, d) => head.indexOf(k) >= 0 ? head.indexOf(k) : d;
-    const cT = ix("時間", 0), cN = ix("人員", 1), cG = ix("群組", 2), cA = ix("動作", 5), cR = ix("結果", 6);
+    const cT = ix("時間", 0), cN = ix("人員", 1), cG = ix("群組", 2), cP = ix("地點", 3), cV = ix("設備", 4), cA = ix("動作", 5), cR = ix("結果", 6), cH = ix("溫度", 7);
     const recs = []; let total = 0, bad = 0; const months = {};
     for (let i = 1; i < rows.length; i++) {
       const r = rows[i], key = lkNorm(r[cN]); if (!key) continue; total++;
       const t = lkParseTime(r[cT], XLSX.SSF); if (!t) { bad++; continue; }
-      recs.push({ day: t.day, sec: t.sec, key, name: String(r[cN]).trim(), act: String(r[cA]).trim(), res: String(r[cR]).trim(), grp: String(r[cG]).trim() });
+      recs.push({ day: t.day, sec: t.sec, key, name: String(r[cN]).trim(), act: String(r[cA]).trim(), res: String(r[cR]).trim(), grp: String(r[cG]).trim(), place: String(r[cP] ?? "").trim(), device: String(r[cV] ?? "").trim(), temp: String(r[cH] ?? "").trim() });
       const ym = t.day.slice(0, 7); months[ym] = (months[ym] || 0) + 1;
     }
     lkFileRoster = want[1] ? XLSX.utils.sheet_to_json(wb.Sheets["人員清單"], { header: 1, raw: true, defval: "" }).slice(1).map(r => String(r[0]).trim()).filter(Boolean) : [];
@@ -155,7 +209,12 @@ $("swipeFile").onchange = async (e) => {
       kids.push(b);
     }
     box.replaceChildren(...kids);
+    if (CONFIG_OK && !roster.length && lkFileRoster.length) {
+      const { error } = await sb.from("roster").upsert(lkFileRoster.map(name => ({ name })));
+      if (!error) { await loadRoster(); kids.push(el("div", `網站人員清單原本是空的，已自動加入檔案裡的 ${lkFileRoster.length} 人。`, "ok")); box.replaceChildren(...kids); }
+    }
     await lkRun();
+    await lkSaveDb();
   } catch (err) { msg(box, "讀取失敗：" + errText(err), "err"); }
 };
 ["lkRes", "lkMonth"].forEach(id => $(id).onchange = lkRun);
@@ -167,3 +226,4 @@ $("lkExport").onclick = () => {
   XLSX.writeFile(wb, `出入對照_${lkModel.ym}_乾淨版.xlsx`);
 };
 $("lkMonth").value = today().slice(0, 7);
+if (CONFIG_OK) loadRoster().then(lkRun);
