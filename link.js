@@ -80,10 +80,12 @@ function lkSheets(md, hide, names, ownRows, res) {
     { cols: [5, 14, 11, 11, 11, 11], title: 0, header: 3, freeze: [0, 4], total: [4] }]);
   for (let d = 1; d <= md.days; d++) {
     const dd = lkPad(d);
+    // 選「隱藏無出勤者」時，當天沒刷卡也沒在訊息登記的人不列；序號不影響（每日表本來就沒有序）
+    const pis = md.people.map((_, pi) => pi).filter(pi => !hide || md.cells[pi][d].src !== "無");
     out.push([`${d}日`, [[`${M}月${dd}日人員進出場紀錄`], [""], ["日期", "人員", "ID", "進場時間", "出場時間", "刷卡次數", "備註"],
-      ...md.people.map((p, pi) => { const c = md.cells[pi][d];
-        return [`${md.ym}-${dd}`, p, "-", c.first == null ? "-" : lkHms(c.first), c.last == null ? "-" : lkHms(c.last), c.count, c.note]; })],
-      { cols: [13, 14, 14, 12, 12, 10, 100], merge: "A1:G1", title: 0, header: 2, freeze: [0, 3], left: [6], rowKind: [null, null, null, ...md.people.map((p, pi) => md.cells[pi][d].src)] }]);
+      ...pis.map(pi => { const c = md.cells[pi][d];
+        return [`${md.ym}-${dd}`, md.people[pi], "-", c.first == null ? "-" : lkHms(c.first), c.last == null ? "-" : lkHms(c.last), c.count, c.note]; })],
+      { cols: [13, 14, 14, 12, 12, 10, 100], merge: "A1:G1", title: 0, header: 2, freeze: [0, 3], left: [6], rowKind: [null, null, null, ...pis.map(pi => md.cells[pi][d].src)] }]);
   }
   return out;
 }
