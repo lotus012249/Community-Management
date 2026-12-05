@@ -25,16 +25,9 @@
 </style>
 </head>
 <body>
-<header><b>每日出勤記錄</b><span><span id="who"></span> <button class="sec sm" id="logout" hidden>登出</button></span></header>
+<header><b>每日出勤記錄</b><span></span></header>
 <main>
- <section id="loginBox">
-  <h2>登入</h2>
-  <div class="row"><input id="email" type="email" placeholder="Email" autocomplete="username">
-  <input id="pw" type="password" placeholder="密碼" autocomplete="current-password">
-  <button id="loginBtn">登入</button></div><div id="loginMsg"></div>
- </section>
-
- <div id="app" class="hidden">
+ <div id="app">
  <section>
   <h2>① 貼上今天的群組訊息</h2>
   <div class="row">日期 <input type="date" id="day"> <button class="sec" id="loadDay">載入這天已存的資料</button></div>
@@ -51,7 +44,7 @@
 
  <section>
   <h2>③ 月報表 / 匯出 Excel</h2>
-  <div class="row"><input type="month" id="month"> <button id="showMonth">顯示</button> <button class="sec" id="exportBtn">匯出 Excel</button></div>
+  <div class="row"><input type="month" id="month"> <button id="showMonth">顯示</button> <button class="sec" id="exportBtn">匯出 Excel（統計＋明細）</button> <button class="sec" id="exportFlat">匯出純資料（只有明細）</button></div>
   <div class="scroll" id="monthBox"></div>
  </section>
  </div>

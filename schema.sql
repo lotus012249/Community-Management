@@ -12,6 +12,7 @@ create table if not exists daily_entries (
   id bigserial primary key,
   report_date date not null references daily_reports(report_date) on delete cascade,
   trade text not null,
+  location text,
   declared int,
   name text not null
 );
@@ -36,7 +37,12 @@ begin
   insert into daily_reports(report_date, raw_text, updated_at) values (p_date, p_raw, now())
   on conflict (report_date) do update set raw_text = excluded.raw_text, updated_at = now();
   delete from daily_entries where report_date = p_date;
-  insert into daily_entries(report_date, trade, declared, name)
-  select p_date, e->>'trade', nullif(e->>'declared','')::int, e->>'name'
+  insert into daily_entries(report_date, trade, location, declared, name)
+  select p_date, e->>'trade', e->>'location', nullif(e->>'declared','')::int, e->>'name'
   from jsonb_array_elements(p_entries) e;
 end $$;
+
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on roster, daily_reports, daily_entries to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on function save_day(date, text, jsonb) to authenticated;

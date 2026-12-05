@@ -17,22 +17,6 @@ function lev(a, b) { // 編輯距離
 }
 const today = () => { const t = new Date(); t.setMinutes(t.getMinutes() - t.getTimezoneOffset()); return t.toISOString().slice(0, 10); };
 
-// ---------- 登入 ----------
-async function refreshAuth() {
-  const { data } = await sb.auth.getSession();
-  const ok = !!data.session;
-  $("loginBox").classList.toggle("hidden", ok);
-  $("app").classList.toggle("hidden", !ok);
-  $("logout").hidden = !ok;
-  $("who").textContent = ok ? data.session.user.email : "";
-  if (ok) { await loadRoster(); }
-}
-$("loginBtn").onclick = async () => {
-  const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("pw").value });
-  if (error) msg($("loginMsg"), "登入失敗，請確認帳號密碼", "err"); else { $("pw").value = ""; refreshAuth(); }
-};
-$("logout").onclick = async () => { await sb.auth.signOut(); refreshAuth(); };
-
 // ---------- 人員清單 ----------
 async function loadRoster() {
   const { data, error } = await sb.from("roster").select("name").order("name");
@@ -56,8 +40,9 @@ async function addRoster(name) {
 $("addName").onclick = async () => { await addRoster($("newName").value); $("newName").value = ""; };
 
 // ---------- 解析訊息 ----------
-// 標題行：「安裝燈槽 ×5人」「配管 x3 人」「配管*3」；其後（到下一個標題行或空行前）的行都是名字
-const HEAD = /^\s*(.+?)\s*[×xX＊*✕]\s*(\d+)\s*(?:人|位|名)?\s*[:：]?\s*(.*)$/;
+// 標題行例：「B1 -AR35-40 安裝燈槽 4人」「B1 J66~68 手扶梯6人」「配管 ×3人」
+// 結尾為「N人」（可有 ×），N 前面連續的中文字 = 工種，更前面的文字 = 位置；其後到空行前的行都是名字
+const HEAD = /^\s*(.*?)([\u4e00-\u9fff]+)\s*[×xX＊*✕]?\s*(\d+)\s*(?:人|位|名)\s*$|^\s*(.*?)([\u4e00-\u9fff]+)\s*[×xX＊*✕]\s*(\d+)\s*$/;
 function parseText(text) {
   const rosterSet = new Set(roster);
   const groups = []; let cur = null;
@@ -65,7 +50,10 @@ function parseText(text) {
     const line = line0.trim();
     if (!line) { cur = null; continue; }
     const m = line.match(HEAD);
-    if (m) { cur = { trade: m[1].trim(), declared: parseInt(m[2], 10), names: [] }; groups.push(cur); if (m[3]) addNames(cur, m[3], rosterSet); continue; }
+    if (m) {
+      const loc = (m[1] ?? m[4] ?? "").trim(), trade = m[2] ?? m[5], n = m[3] ?? m[6];
+      cur = { trade, location: loc, declared: parseInt(n, 10), names: [] }; groups.push(cur); continue;
+    }
     if (cur) addNames(cur, line, rosterSet);
   }
   return groups;
@@ -96,7 +84,7 @@ $("parseBtn").onclick = () => {
   if (!groups.length) { out.append(el("div", "解析不到任何「工種 ×N人」格式的標題行，請檢查訊息。", "err")); parsed = null; return; }
   const { issues, unknown } = analyze(groups);
   parsed = { groups };
-  for (const g of groups) out.append(el("div", `${g.trade}（標示 ${g.declared} 人）：${g.names.join("、") || "（無名字）"}`, "ok"));
+  for (const g of groups) out.append(el("div", `${g.location ? g.location + " " : ""}${g.trade}（標示 ${g.declared} 人）：${g.names.join("、") || "（無名字）"}`, "ok"));
   for (const i of issues) out.append(el("div", i.text, i.cls));
   if (unknown.length) {
     out.append(el("div", `以下 ${unknown.length} 個名字不在人員清單內：可能是新人（要更新人員資料），也可能是打錯字。`, "warn"));
@@ -114,7 +102,7 @@ $("parseBtn").onclick = () => {
 async function saveDay() {
   if (!parsed) return;
   const date = $("day").value; if (!date) { alert("請選日期"); return; }
-  const entries = parsed.groups.flatMap(g => g.names.map(name => ({ trade: g.trade, declared: g.declared, name })));
+  const entries = parsed.groups.flatMap(g => g.names.map(name => ({ trade: g.trade, location: g.location, declared: g.declared, name })));
   const { error } = await sb.rpc("save_day", { p_date: date, p_raw: $("raw").value, p_entries: entries });
   msg($("result"), error ? "存檔失敗：" + error.message : `已存檔：${date}，共 ${entries.length} 筆`, error ? "err" : "ok");
 }
@@ -131,7 +119,7 @@ async function fetchMonth() {
   const ym = $("month").value; if (!ym) { alert("請選月份"); return null; }
   const [y, m] = ym.split("-").map(Number);
   const first = `${ym}-01`, last = `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
-  const { data, error } = await sb.from("daily_entries").select("report_date,trade,name").gte("report_date", first).lte("report_date", last).order("report_date").limit(20000);
+  const { data, error } = await sb.from("daily_entries").select("report_date,trade,location,name").gte("report_date", first).lte("report_date", last).order("report_date").limit(20000);
   if (error) { msg($("monthBox"), error.message, "err"); return null; }
   monthData = { y, m, days: new Date(y, m, 0).getDate(), rows: data };
   return monthData;
@@ -156,11 +144,18 @@ $("exportBtn").onclick = async () => {
   const md = await fetchMonth(); if (!md) return;
   const g = grid(md), wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([g.head, ...g.body, g.dayCount]), "每日統計");
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["日期", "工種", "姓名"], ...md.rows.map(r => [r.report_date, r.trade, r.name])]), "明細");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["日期", "位置", "工種", "姓名"], ...md.rows.map(r => [r.report_date, r.location || "", r.trade, r.name])]), "明細");
   XLSX.writeFile(wb, `出勤記錄_${md.y}-${String(md.m).padStart(2, "0")}.xlsx`);
 };
 
 $("day").value = today();
 $("month").value = today().slice(0, 7);
-sb.auth.onAuthStateChange(() => {});
-refreshAuth();
+loadRoster();
+
+// 純資料版：只有一張明細表（日期、位置、工種、姓名），沒有公式、沒有合併儲存格
+$("exportFlat").onclick = async () => {
+  const md = await fetchMonth(); if (!md) return;
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["日期", "位置", "工種", "姓名"], ...md.rows.map(r => [r.report_date, r.location || "", r.trade, r.name])]), "明細");
+  XLSX.writeFile(wb, `出勤明細_${md.y}-${String(md.m).padStart(2, "0")}.xlsx`);
+};
