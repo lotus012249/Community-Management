@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.supabase.co; img-src 'self' data:">
+<title>每日出勤記錄</title>
+<style>
+ body{font-family:system-ui,"Microsoft JhengHei",sans-serif;margin:0;background:#f4f6f8;color:#222}
+ header{background:#1F4E78;color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center}
+ main{max-width:1000px;margin:16px auto;padding:0 12px}
+ section{background:#fff;border-radius:8px;padding:16px;margin-bottom:16px;box-shadow:0 1px 3px #0002}
+ h2{margin:0 0 10px;font-size:18px}
+ textarea{width:100%;min-height:200px;font:inherit;padding:8px;box-sizing:border-box}
+ button{background:#1F4E78;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;font:inherit}
+ button.sec{background:#e3e8ee;color:#222} button.sm{padding:2px 8px;font-size:13px}
+ input{font:inherit;padding:6px;border:1px solid #bbb;border-radius:6px}
+ .warn{background:#fff3cd;border-left:4px solid #e0a800;padding:6px 10px;margin:6px 0}
+ .err{background:#fde2e1;border-left:4px solid #c0392b;padding:6px 10px;margin:6px 0}
+ .ok{background:#e2f4e6;border-left:4px solid #2e8b57;padding:6px 10px;margin:6px 0}
+ table{border-collapse:collapse;font-size:14px} td,th{border:1px solid #ccc;padding:3px 7px;text-align:center}
+ th{background:#1F4E78;color:#fff} .scroll{overflow:auto}
+ .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+ .hidden{display:none}
+</style>
+</head>
+<body>
+<header><b>每日出勤記錄</b><span><span id="who"></span> <button class="sec sm" id="logout" hidden>登出</button></span></header>
+<main>
+ <section id="loginBox">
+  <h2>登入</h2>
+  <div class="row"><input id="email" type="email" placeholder="Email" autocomplete="username">
+  <input id="pw" type="password" placeholder="密碼" autocomplete="current-password">
+  <button id="loginBtn">登入</button></div><div id="loginMsg"></div>
+ </section>
+
+ <div id="app" class="hidden">
+ <section>
+  <h2>① 貼上今天的群組訊息</h2>
+  <div class="row">日期 <input type="date" id="day"> <button class="sec" id="loadDay">載入這天已存的資料</button></div>
+  <textarea id="raw" placeholder="安裝燈槽 ×5人&#10;王小明 李大華 …&#10;&#10;配管 ×3人&#10;陳一 林二 …"></textarea>
+  <div class="row"><button id="parseBtn">解析</button></div>
+  <div id="result"></div>
+ </section>
+
+ <section>
+  <h2>② 人員清單（用來檢查名字）</h2>
+  <div class="row"><input id="newName" placeholder="新增姓名"><button id="addName">新增</button></div>
+  <div id="rosterBox"></div>
+ </section>
+
+ <section>
+  <h2>③ 月報表 / 匯出 Excel</h2>
+  <div class="row"><input type="month" id="month"> <button id="showMonth">顯示</button> <button class="sec" id="exportBtn">匯出 Excel</button></div>
+  <div class="scroll" id="monthBox"></div>
+ </section>
+ </div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
