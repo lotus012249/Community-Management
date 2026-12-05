@@ -1,7 +1,9 @@
 "use strict";
 const { SUPABASE_URL, SUPABASE_ANON_KEY } = window.APP_CONFIG;
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
+const CONFIG_OK = /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(SUPABASE_URL || "") && (SUPABASE_ANON_KEY || "").length > 30 && !/你的/.test(SUPABASE_URL + SUPABASE_ANON_KEY);
+const sb = CONFIG_OK ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const errText = (e) => String((e && e.message) || e || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 150);
 let roster = [];       // 人員清單姓名
 let parsed = null;     // 解析結果 {entries:[{trade,declared,name}], groups:[...]}
 
@@ -20,22 +22,21 @@ const today = () => { const t = new Date(); t.setMinutes(t.getMinutes() - t.getT
 // ---------- 人員清單 ----------
 async function loadRoster() {
   const { data, error } = await sb.from("roster").select("name").order("name");
-  if (error) { msg($("rosterBox"), "讀取人員清單失敗：" + error.message, "err"); return; }
+  if (error) { msg($("rosterBox"), "讀取人員清單失敗（請確認 config.js 與 Supabase 設定）：" + errText(error), "err"); return; }
   roster = data.map(r => r.name);
   const box = $("rosterBox"); box.replaceChildren();
-  if (!roster.length) box.append(el("div", "清單是空的，請先新增（或解析後從提醒一鍵加入）。", "warn"));
   for (const n of roster) {
     const chip = el("span", n + " "); chip.style.cssText = "display:inline-block;background:#e3e8ee;border-radius:12px;padding:2px 4px 2px 10px;margin:2px";
     const x = el("button", "×", "sec sm"); x.title = "移除";
     x.onclick = async () => { if (!confirm("從人員清單移除「" + n + "」？（已存的歷史記錄不受影響）")) return;
-      const { error } = await sb.from("roster").delete().eq("name", n); if (error) alert(error.message); else loadRoster(); };
+      const { error } = await sb.from("roster").delete().eq("name", n); if (error) alert(errText(error)); else loadRoster(); };
     chip.append(x); box.append(chip);
   }
 }
 async function addRoster(name) {
   name = name.trim(); if (!name) return;
   const { error } = await sb.from("roster").upsert({ name });
-  if (error) alert("新增失敗：" + error.message); else await loadRoster();
+  if (error) alert("新增失敗：" + errText(error)); else await loadRoster();
 }
 $("addName").onclick = async () => { await addRoster($("newName").value); $("newName").value = ""; };
 
@@ -73,7 +74,7 @@ function analyze(groups) {
     for (const n of g.names) {
       if (seen.has(n)) issues.push({ cls: "warn", text: `「${n}」同一天重複出現（${seen.get(n)}、${g.trade}）`});
       else seen.set(n, g.trade);
-      if (!rs.has(n) && !unknown.includes(n)) unknown.push(n);
+      if (roster.length && !rs.has(n) && !unknown.includes(n)) unknown.push(n);
     }
   }
   return { issues, unknown };
@@ -101,14 +102,15 @@ $("parseBtn").onclick = () => {
 };
 async function saveDay() {
   if (!parsed) return;
+  if (!CONFIG_OK) { alert("尚未設定資料庫（config.js），無法存檔"); return; }
   const date = $("day").value; if (!date) { alert("請選日期"); return; }
   const entries = parsed.groups.flatMap(g => g.names.map(name => ({ trade: g.trade, location: g.location, declared: g.declared, name })));
   const { error } = await sb.rpc("save_day", { p_date: date, p_raw: $("raw").value, p_entries: entries });
-  msg($("result"), error ? "存檔失敗：" + error.message : `已存檔：${date}，共 ${entries.length} 筆`, error ? "err" : "ok");
+  msg($("result"), error ? "存檔失敗：" + errText(error) : `已存檔：${date}，共 ${entries.length} 筆`, error ? "err" : "ok");
 }
 $("loadDay").onclick = async () => {
   const { data, error } = await sb.from("daily_reports").select("raw_text").eq("report_date", $("day").value).maybeSingle();
-  if (error) msg($("result"), error.message, "err");
+  if (error) msg($("result"), errText(error), "err");
   else if (!data) msg($("result"), "這天還沒有資料", "warn");
   else { $("raw").value = data.raw_text; $("parseBtn").click(); }
 };
@@ -120,7 +122,7 @@ async function fetchMonth() {
   const [y, m] = ym.split("-").map(Number);
   const first = `${ym}-01`, last = `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
   const { data, error } = await sb.from("daily_entries").select("report_date,trade,location,name").gte("report_date", first).lte("report_date", last).order("report_date").limit(20000);
-  if (error) { msg($("monthBox"), error.message, "err"); return null; }
+  if (error) { msg($("monthBox"), errText(error), "err"); return null; }
   monthData = { y, m, days: new Date(y, m, 0).getDate(), rows: data };
   return monthData;
 }
@@ -150,8 +152,12 @@ $("exportBtn").onclick = async () => {
 
 $("day").value = today();
 $("month").value = today().slice(0, 7);
-loadRoster();
-
+if (CONFIG_OK) loadRoster();
+else {
+  const b = el("div", "尚未設定資料庫：請先在 config.js 填入 Supabase 的 Project URL（https://xxxx.supabase.co）與 anon public key。設定好之前，存檔、人員清單、匯出都暫時不能用；解析功能仍可試用。", "warn");
+  document.querySelector("main").prepend(b);
+  ["addName", "loadDay", "showMonth", "exportBtn", "exportFlat"].forEach(id => { $(id).disabled = true; });
+}
 // 純資料版：只有一張明細表（日期、位置、工種、姓名），沒有公式、沒有合併儲存格
 $("exportFlat").onclick = async () => {
   const md = await fetchMonth(); if (!md) return;
