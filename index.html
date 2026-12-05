@@ -43,7 +43,21 @@
  </section>
 
  <section>
-  <h2>③ 月報表 / 匯出 Excel</h2>
+  <h2>③ 刷卡資料對照（匯入「姓名版」或原始匯出檔）</h2>
+  <div class="row"><input type="file" id="swipeFile" accept=".xlsx,.xls,.csv">
+   結果 <select id="lkRes"><option value="辨識成功">辨識成功</option><option value="全部">全部</option></select>
+   月份 <input type="month" id="lkMonth">
+   顯示 <select id="lkHide"><option value="all">全部人員</option><option value="hide">隱藏整月無出勤者</option></select></div>
+  <div id="swipeMsg"></div>
+  <div class="row">日 <select id="lkDay"><option value="1">1 日</option></select> <button id="lkExport">匯出整月（乾淨版，無公式）</button></div>
+  <div id="lkSummary"></div>
+  <div class="scroll" id="lkDayBox"></div>
+  <h2 style="margin-top:14px">整月對照</h2>
+  <div class="scroll" id="lkGrid"></div>
+ </section>
+
+ <section>
+  <h2>④ 月報表 / 匯出 Excel</h2>
   <div class="row"><input type="month" id="month"> <button id="showMonth">顯示</button> <button class="sec" id="exportBtn">匯出 Excel（統計＋明細）</button> <button class="sec" id="exportFlat">匯出純資料（只有明細）</button></div>
   <div class="scroll" id="monthBox"></div>
  </section>
@@ -53,5 +67,6 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
+<script src="link.js"></script>
 </body>
 </html>
