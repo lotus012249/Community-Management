@@ -53,22 +53,38 @@ function lkCompute({ recs, names, msgs, ym, res }) {
 }
 const lkVisible = (md, hide) => md.people.map((_, i) => i).filter(i => !hide || md.stat[i].presentDays > 0);
 const lkMark = (c) => c.src === "無" ? "" : c.src === "僅訊息" ? "訊" : "✓";
-// 乾淨版（純值、無公式、無合併儲存格）
-function lkSheets(md, hide) {
-  const vis = lkVisible(md, hide), out = [];
-  const dh = Array.from({ length: md.days }, (_, i) => i + 1);
-  out.push(["每日統計", [["序", "姓名", ...dh, "出勤天數"],
-    ...vis.map((pi, k) => [k + 1, md.people[pi], ...dh.map(d => lkMark(md.cells[pi][d])), md.stat[pi].presentDays]),
-    ["", "當日出勤人數", ...dh.map(d => vis.filter(pi => md.cells[pi][d].src !== "無").length), ""]]]);
+// 乾淨版：版面與「出入統計模板_姓名版」一致（人員清單／自家人員資料／每日統計／月統計／1日～N日），全部是純值、沒有公式
+function lkSheets(md, hide, names, ownRows, res) {
+  const [Y, M] = md.ym.split("-").map(Number), vis = lkVisible(md, hide), out = [];
+  const D31 = Array.from({ length: 31 }, (_, i) => i + 1), WK = "日一二三四五六";
+  out.push(["人員清單", [["姓名", "ID（選填）", "備註"], ...names.map(n => [n, "", ""])], { cols: [16, 16, 24] }]);
+  out.push(["自家人員資料", [["自家人員出入紀錄（只列「人員清單」內的人員）"],
+    [`共 ${ownRows.length} 筆`],
+    ["編號", "時間", "人員", "群組", "地點", "設備", "動作", "結果", "溫度"],
+    ...ownRows.map((r, i) => [i + 1, `${r.day} ${lkHms(r.sec)}`, r.name, r.grp || "", r.place || "", r.device || "", r.act, r.res, r.temp || ""])],
+    { cols: [8, 20, 12, 8, 14, 14, 8, 12, 8] }]);
+  const mark = (pi, d) => d <= md.days ? lkMark(md.cells[pi][d]) : "";
+  out.push(["每日統計", [["每日出勤統計（有出入紀錄打勾）"],
+    ["年", Y, "月", M, "", "顯示", hide ? "隱藏無出入者" : "全部人員", "", "結果", res, "", "✓＝有刷卡　訊＝只在群組訊息裡（沒刷卡）"],
+    ["星期", "", ...D31.map(d => d <= md.days ? WK[new Date(Y, M - 1, d).getDay()] : "")],
+    ["序", "姓名", ...D31.map(d => d <= md.days ? d : ""), "出勤天數"],
+    ...vis.map((pi, k) => [k + 1, md.people[pi], ...D31.map(d => mark(pi, d)), md.stat[pi].presentDays]),
+    ["", "當日出勤人數", ...D31.map(d => d <= md.days ? vis.filter(pi => md.cells[pi][d].src !== "無").length : ""), vis.reduce((a, pi) => a + md.stat[pi].presentDays, 0)]],
+    { cols: [5, 14, ...D31.map(() => 4.5), 10] }]);
   const sum = (f) => vis.reduce((a, pi) => a + f(md.stat[pi]), 0);
-  out.push(["月統計", [["序", "姓名", "入場次數", "離場次數", "總筆數", "刷卡天數", "僅訊息天數", "出勤天數"],
-    ["", "公司合計", sum(s => s.ins), sum(s => s.outs), sum(s => s.total), sum(s => s.swipeDays), sum(s => s.msgOnlyDays), sum(s => s.presentDays)],
-    ...vis.map((pi, k) => { const s = md.stat[pi]; return [k + 1, md.people[pi], s.ins, s.outs, s.total, s.swipeDays, s.msgOnlyDays, s.presentDays]; })]]);
-  const dayRow = (d, pi) => { const c = md.cells[pi][d];
-    return [`${md.ym}-${lkPad(d)}`, md.people[pi], c.first == null ? "-" : lkHms(c.first), c.last == null ? "-" : lkHms(c.last), c.count, c.loc, c.trade, c.src, c.note]; };
-  const H = ["日期", "人員", "進場時間", "出場時間", "刷卡次數", "位置", "工種", "來源", "備註"];
-  for (const d of dh) out.push([`${d}日`, [H, ...vis.map(pi => dayRow(d, pi))]]);
-  out.push(["總明細", [H, ...dh.flatMap(d => vis.filter(pi => md.cells[pi][d].src !== "無").map(pi => dayRow(d, pi)))]]);
+  out.push(["月統計", [["月統計"], [`統計月份：${Y} 年 ${M} 月　結果：${res}`],
+    ["※ 入場／離場次數只計刷卡紀錄；出勤天數＝有刷卡或在群組訊息登記的天數"],
+    ["序", "姓名", "入場次數", "離場次數", "總筆數", "出勤天數"],
+    ["", "公司合計", sum(s => s.ins), sum(s => s.outs), sum(s => s.total), sum(s => s.presentDays)],
+    ...vis.map((pi, k) => { const s = md.stat[pi]; return [k + 1, md.people[pi], s.ins, s.outs, s.total, s.presentDays]; })],
+    { cols: [5, 14, 11, 11, 11, 11] }]);
+  for (let d = 1; d <= md.days; d++) {
+    const dd = lkPad(d);
+    out.push([`${d}日`, [[`${M}月${dd}日人員進出場紀錄`], [""], ["日期", "人員", "ID", "進場時間", "出場時間", "刷卡次數", "備註"],
+      ...md.people.map((p, pi) => { const c = md.cells[pi][d];
+        return [`${md.ym}-${dd}`, p, "-", c.first == null ? "-" : lkHms(c.first), c.last == null ? "-" : lkHms(c.last), c.count, c.note]; })],
+      { cols: [13, 14, 14, 12, 12, 10, 100], merge: "A1:G1" }]);
+  }
   return out;
 }
 
@@ -221,9 +237,46 @@ $("swipeFile").onchange = async (e) => {
 ["lkHide", "lkDay"].forEach(id => $(id).onchange = () => lkModel && lkRender(""));
 $("lkExport").onclick = () => {
   if (!lkModel) { alert("請先匯入檔案或選月份"); return; }
+  const ym = lkModel.ym, names = lkNames(), keys = new Set(names.map(lkNorm));
+  const own = lkRecs.filter(r => r.day.startsWith(ym + "-") && keys.has(r.key)).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : a.sec - b.sec);
   const wb = XLSX.utils.book_new();
-  for (const [name, aoa] of lkSheets(lkModel, $("lkHide").value === "hide")) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name);
-  XLSX.writeFile(wb, `出入對照_${lkModel.ym}_乾淨版.xlsx`);
+  for (const [name, aoa, o] of lkSheets(lkModel, $("lkHide").value === "hide", names, own, $("lkRes").value)) {
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    if (o.cols) ws["!cols"] = o.cols.map(w => ({ wch: w }));
+    if (o.merge) ws["!merges"] = [XLSX.utils.decode_range(o.merge)];
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  }
+  XLSX.writeFile(wb, `出入統計_${ym}_姓名版格式_無公式.xlsx`);
 };
+// ===== 人員清單：批次輸入（「名字 名字 名字」或一行一個）＋草稿暫存 =====
+const RK = "rosterDraft.v1";
+function rsParse(text) {
+  const parts = /[\n\r]/.test(text) ? text.split(/[\n\r,，、;；\t]+/) : text.split(/[\s,，、;；]+/);
+  const seen = new Set(), out = [];
+  for (const p of parts) { const n = p.trim(), k = lkNorm(n); if (n && !seen.has(k)) { seen.add(k); out.push(n); } }
+  return out;
+}
+function rsDiff() {
+  const want = rsParse($("rosterText").value), have = new Set(roster.map(lkNorm)), wk = new Set(want.map(lkNorm));
+  return { add: want.filter(n => !have.has(lkNorm(n))), del: roster.filter(n => !wk.has(lkNorm(n))) };
+}
+function rsHint() {
+  const d = rsDiff(), box = $("rosterHint");
+  if (!d.add.length && !d.del.length) { localStorage.removeItem(RK); box.replaceChildren(el("div", `名單已是最新（資料庫 ${roster.length} 人）`, "ok")); }
+  else box.replaceChildren(el("div", `⚠ 這份名單尚未更新到資料庫：將新增 ${d.add.length} 人、移除 ${d.del.length} 人。按「更新名單」才會生效（草稿已暫存，關掉網頁也不會不見）。`, "warn"));
+}
+function rsSync() { const saved = localStorage.getItem(RK); $("rosterText").value = saved ?? roster.join("\n"); rsHint(); }
+$("rosterText").oninput = () => { localStorage.setItem(RK, $("rosterText").value); rsHint(); };
+$("rosterApply").onclick = async () => {
+  if (!CONFIG_OK) { alert("尚未設定資料庫"); return; }
+  const d = rsDiff(); if (!d.add.length && !d.del.length) { alert("沒有變更"); return; }
+  if (d.del.length && !confirm(`將新增 ${d.add.length} 人、移除 ${d.del.length} 人（${d.del.slice(0, 5).join("、")}${d.del.length > 5 ? "…" : ""}）。已存的歷史記錄不受影響。確定要更新？`)) return;
+  if (d.add.length) { const { error } = await sb.from("roster").upsert(d.add.map(name => ({ name }))); if (error) { alert("更新失敗：" + errText(error)); return; } }
+  for (let i = 0; i < d.del.length; i += 100) { const { error } = await sb.from("roster").delete().in("name", d.del.slice(i, i + 100)); if (error) { alert("移除失敗：" + errText(error)); return; } }
+  localStorage.removeItem(RK); await loadRoster(); await lkRun();
+};
+const _loadRoster = loadRoster;
+loadRoster = async function () { await _loadRoster(); rsSync(); };
+rsSync();
 $("lkMonth").value = today().slice(0, 7);
 if (CONFIG_OK) loadRoster().then(lkRun);
